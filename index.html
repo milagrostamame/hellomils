@@ -280,6 +280,27 @@
   .flash { animation: flash .9s ease 2; }
   @keyframes flash { 50% { color: var(--accent); } }
 
+  /* ===== Título del foco, foco de hoy y árboles ===== */
+  .ptitle { margin-top: 12px; }
+  .ptitle .field { height: 38px; font-size: 13px; padding: 0 16px; }
+  .reward { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+  .ftoday { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .ftoday .fk { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .ftoday .fv { font-size: 22px; font-weight: 300; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+  .tlog { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .tlog li { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--ink-soft); }
+  .tlog .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ink); }
+  .tlog .tm { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+  .tree { width: 100%; height: 170px; }
+  .tstat { margin: 0; text-align: center; font-size: 13px; color: var(--ink-soft); }
+  .forest { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: 2px; min-height: 34px; }
+  .forest svg { width: 30px; height: 34px; }
+  .forest span { font-size: 12px; color: var(--muted); margin-right: 4px; align-self: center; }
+  .utitle { margin: 4px 0 0; text-align: center; font-size: 11px; color: var(--muted); }
+  .unlocked { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+  .unlocked svg { width: 24px; height: 26px; }
+  .unlocked svg.locked { filter: brightness(0) opacity(.18); }
+
   /* ===== Pendientes ===== */
   .add { display: flex; gap: 8px; margin-bottom: 8px; }
   .add .btn { flex: none; }
@@ -769,6 +790,7 @@
           <input class="field" type="text" id="subjInput" placeholder="Nombre de la materia" maxlength="30" autocomplete="off" aria-label="Nueva materia">
           <button class="btn" type="submit">Agregar</button>
         </form>
+        <div class="ptitle"><input class="field" type="text" id="pTitle" placeholder="¿En qué te enfocás? (título del pomodoro)" maxlength="60" autocomplete="off" aria-label="Título del pomodoro"></div>
         <div class="clock" id="clock" role="timer" aria-live="off">25:00</div>
         <div class="ptrack"><div class="pfill" id="pfill"></div></div>
         <div class="pbtns">
@@ -795,6 +817,18 @@
             </div>
             <span class="u">min</span>
           </div>
+        </div>
+        <div class="reward">
+          <div class="ftoday"><span class="fk">Foco de hoy</span><span class="fv" id="fToday">0 min</span></div>
+          <ul class="tlog" id="tLog"></ul>
+          <svg class="tree" viewBox="0 0 200 200" role="img" aria-labelledby="treeStatus">
+            <ellipse cx="100" cy="190" rx="62" ry="6" fill="rgba(70,50,70,.1)"/>
+            <g id="treeGrow"></g>
+          </svg>
+          <p class="tstat" id="treeStatus"></p>
+          <div class="forest" id="forest"></div>
+          <p class="utitle" id="unlockTitle"></p>
+          <div class="unlocked" id="unlocked"></div>
         </div>
       </section>
 
@@ -1020,7 +1054,7 @@
     return {
       updated: 0,
       pas: { start: "2026-09-22", months: 6 },
-      pomo: { focus: 25, rest: 5, history: {}, bySubject: {}, subject: "" },
+      pomo: { focus: 25, rest: 5, history: {}, bySubject: {}, subject: "", title: "", log: {}, ms: {}, total: null },
       todos: [],
       exams: [],
       subjects: [],
@@ -1050,6 +1084,12 @@
     delete p.doneDate; delete p.done;
     if (!p.bySubject || typeof p.bySubject !== "object" || Array.isArray(p.bySubject)) p.bySubject = {};
     if (typeof p.subject !== "string") p.subject = "";
+    if (typeof p.title !== "string") p.title = "";
+    if (!p.log || typeof p.log !== "object" || Array.isArray(p.log)) p.log = {};
+    if (!p.ms || typeof p.ms !== "object" || Array.isArray(p.ms)) p.ms = {};
+    if (typeof p.total !== "number" || !(p.total >= 0)) { // sesiones ya hechas antes de los árboles
+      p.total = Object.keys(p.history).reduce(function (a, k) { return a + (+p.history[k] || 0); }, 0);
+    }
     return {
       updated: +s.updated || 0,
       pas: Object.assign({}, d.pas, s.pas || {}),
@@ -1211,6 +1251,137 @@
 
   // ---------- Pomodoro ----------
   var mode = "focus", running = false, endAt = 0, remMs = 0, timerId = null, audio = null;
+  var focusMark = 0; // hasta cuándo ya se sumó el tiempo de foco en marcha
+
+  // ---------- Árboles (de Emma's Pomodoro): uno por pomodoro completado ----------
+  var TREES = [
+    { name: "Roble", kind: "crown", trunk: "#7a6248", colors: ["#5f7f55", "#7d9c70", "#98b38a"], blobs: [[100, 85, 56, 48, 150, 10]] },
+    { name: "Arce otoñal", kind: "crown", trunk: "#6b4a32", colors: ["#a9501f", "#c86a28", "#8e3d18", "#d98a3a"], blobs: [[100, 85, 70, 48, 190, 10]] },
+    { name: "Álamo", kind: "crown", trunk: "#5e4a36", colors: ["#25603a", "#347a48", "#4a8c55"], blobs: [[100, 85, 30, 66, 130, 9]] },
+    { name: "Enebro", kind: "bush", trunk: "#4a3b2c", colors: ["#1f4b30", "#2f6340", "#3f7550"] },
+    { name: "Abedul", kind: "crown", trunk: "#e4e0d6", colors: ["#4f8a45", "#6fa35a", "#3d7038"], blobs: [[100, 72, 34, 54, 120, 7]] },
+    { name: "Sauce", kind: "willow", trunk: "#6a5136", colors: ["#5d7f3c", "#7d9c4e", "#94b262"] },
+    { name: "Arce rojo", kind: "crown", trunk: "#6b3b34", colors: ["#a8324c", "#c24a63", "#8c2540", "#d6697c"], blobs: [[100, 100, 76, 40, 180, 10]] },
+    { name: "Abeto", kind: "pine", trunk: "#5e4430", colors: ["#1f5a45", "#2f7259", "#47896a"] },
+    { name: "Ciprés", kind: "crown", trunk: "#5e4430", colors: ["#1d6b45", "#2a8456", "#175538"], blobs: [[100, 125, 28, 48, 90, 8], [100, 70, 17, 52, 60, 7]] }
+  ];
+  var UNLOCK_EVERY = 7; // un árbol nuevo cada 7 pomodoros completados
+  function treeMarkup(index) {
+    var tree = TREES[index % TREES.length];
+    var seed = 97 + (index % TREES.length) * 131;
+    function rand() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    function color() { return tree.colors[Math.floor(rand() * tree.colors.length)]; }
+    function n(v) { return v.toFixed(1); }
+    function line(d, width, stroke) {
+      return '<path d="' + d + '" fill="none" stroke="' + (stroke || color()) + '" stroke-width="' + width + '" stroke-linecap="round"/>';
+    }
+    var out = '<path d="M91 188 Q99 160 96 100 L104 100 Q101 160 109 188 Z" fill="' + tree.trunk + '"/>' +
+      line("M100 140 Q88 120 74 105 M100 128 Q112 108 128 96", 4, tree.trunk);
+    var i, x, y, a, d;
+    if (tree.kind === "crown") {
+      tree.blobs.forEach(function (b) {
+        for (var k = 0; k < b[4]; k++) {
+          a = rand() * Math.PI * 2; d = Math.sqrt(rand());
+          out += '<circle cx="' + n(b[0] + Math.cos(a) * d * b[2]) + '" cy="' + n(b[1] + Math.sin(a) * d * b[3]) +
+            '" r="' + n(b[5] * (0.55 + rand() * 0.6)) + '" fill="' + color() + '" opacity=".9"/>';
+        }
+      });
+      if (tree.name === "Abedul") out += line("M97 180 h4 M101 165 h3 M97 148 h4 M100 132 h3", 2, "#3a342c");
+    } else if (tree.kind === "willow") {
+      for (i = 0; i < 150; i++) {
+        x = 100 + (rand() - 0.5) * 90; y = 42 + rand() * 50; d = x - 100;
+        out += line("M" + n(x) + " " + n(y) + " Q" + n(x + d * 0.7) + " " + n(y - 16) + " " + n(x + d * 0.85) + " " + n(y + 35 + rand() * 60), 1.8);
+      }
+    } else if (tree.kind === "pine") {
+      for (y = 22; y < 168; y += 4) {
+        d = 5 + (y - 22) * 0.38;
+        for (i = -1; i <= 1; i += 2) {
+          out += line("M100 " + n(y - 4) + " Q" + n(100 + i * d * 0.5) + " " + n(y) + " " + n(100 + i * d * (0.7 + rand() * 0.4)) + " " + n(y + 4 + rand() * 8), 3);
+        }
+      }
+    } else {
+      for (i = 0; i < 220; i++) {
+        a = Math.PI * (1.02 + rand() * 0.96); d = 25 + rand() * 62;
+        x = 100 + Math.cos(a) * d * 1.05; y = 160 + Math.sin(a) * d * 1.15;
+        out += line("M" + n(100 + (x - 100) * 0.35) + " " + n(160 + (y - 160) * 0.35) + " L" + n(x) + " " + n(y), 1.7);
+      }
+    }
+    return out;
+  }
+  function todayTree() { // una especie por día, rotando
+    var d = new Date();
+    return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000) % TREES.length;
+  }
+  function unlockedCount() { return Math.min(TREES.length, 1 + Math.floor(state.pomo.total / UNLOCK_EVERY)); }
+  function todayLog() { return state.pomo.log[ymd(new Date())] || []; }
+  var drawnTree = -1, drawnForest = -1, drawnUnlocked = -1;
+  function renderGarden() {
+    var log = todayLog(), done = log.length;
+    var resting = mode === "rest" && done > 0;
+    var idx = resting ? log[done - 1].tr : todayTree();
+    var progress = resting ? 1 : (mode === "focus" ? Math.max(0, Math.min(1, 1 - remMs / durMs("focus"))) : 0);
+    var name = TREES[idx % TREES.length].name;
+    var g = $("treeGrow");
+    if (drawnTree !== idx) { g.innerHTML = treeMarkup(idx); drawnTree = idx; }
+    g.setAttribute("transform", "translate(100 188) scale(" + (0.18 + 0.82 * progress).toFixed(3) + ") translate(-100 -188)");
+    var st = $("treeStatus");
+    if (resting) st.textContent = "¡Tu " + name + " ya creció!";
+    else if (mode === "rest") st.textContent = "Tu bosque también descansa";
+    else if (progress === 0 && !running) st.textContent = "Empezá un pomodoro para cuidar tu " + name;
+    else st.textContent = "Estás cuidando un " + name + " · " + Math.floor(progress * 100) + "%";
+    if (drawnForest !== done) {
+      var html = done > 40 ? "<span>+" + (done - 40) + "</span>" : "";
+      for (var i = Math.max(0, done - 40); i < done; i++) {
+        html += '<svg viewBox="0 0 200 200" aria-label="' + TREES[log[i].tr % TREES.length].name + '">' + treeMarkup(log[i].tr) + "</svg>";
+      }
+      $("forest").innerHTML = html; drawnForest = done;
+    }
+    var open = unlockedCount();
+    if (drawnUnlocked !== open) {
+      var cells = "";
+      TREES.forEach(function (t, i) {
+        cells += '<svg viewBox="0 0 200 200" class="' + (i < open ? "" : "locked") + '" aria-label="' + (i < open ? t.name : "Árbol bloqueado") + '">' + treeMarkup(i) + "</svg>";
+      });
+      $("unlocked").innerHTML = cells;
+      drawnUnlocked = open;
+    }
+    var left = TREES.length - open, next = UNLOCK_EVERY - state.pomo.total % UNLOCK_EVERY;
+    $("unlockTitle").textContent = left > 0
+      ? "Árboles desbloqueados " + open + "/" + TREES.length + " · próximo en " + next + (next === 1 ? " pomodoro" : " pomodoros")
+      : "¡Desbloqueaste todos los árboles!";
+  }
+
+  // ---------- Tiempo de foco real de hoy + títulos ----------
+  function fmtDur(ms) {
+    var m = Math.floor(ms / 60000), h = Math.floor(m / 60);
+    return h ? h + " h " + pad(m % 60) + " min" : m + " min";
+  }
+  function bankFocus() { // suma al día el foco que corrió desde la última marca
+    if (!running || mode !== "focus" || !focusMark) return;
+    var now = Date.now(), key = ymd(new Date());
+    state.pomo.ms[key] = (state.pomo.ms[key] || 0) + Math.max(0, now - focusMark);
+    focusMark = now;
+    var limit = ymd(addDays(startOfToday(), -60));
+    Object.keys(state.pomo.ms).forEach(function (k) { if (k < limit) delete state.pomo.ms[k]; });
+    save();
+  }
+  function renderFocusToday() {
+    var live = running && mode === "focus" && focusMark ? Math.max(0, Date.now() - focusMark) : 0;
+    $("fToday").textContent = fmtDur((state.pomo.ms[ymd(new Date())] || 0) + live);
+  }
+  var drawnLog = null;
+  function renderTodayLog() {
+    var log = todayLog(), sig = JSON.stringify(log);
+    if (sig === drawnLog) return;
+    drawnLog = sig;
+    var ul = $("tLog"); ul.textContent = "";
+    log.forEach(function (e) {
+      var li = document.createElement("li");
+      var t = document.createElement("span"); t.className = "tt"; t.textContent = e.t + (e.s ? " · " + e.s : "");
+      var m = document.createElement("span"); m.className = "tm"; m.textContent = e.m + " min";
+      li.appendChild(t); li.appendChild(m); ul.appendChild(li);
+    });
+  }
 
   function durMs(m) { return (m === "focus" ? state.pomo.focus : state.pomo.rest) * 60 * 1000; }
   function clampMin(v, max) { v = parseInt(v, 10); if (!(v >= 1)) v = 1; return Math.min(max, v); }
@@ -1255,6 +1426,7 @@
     var n = sessionsOn(new Date());
     $("pDone").textContent = n === 0 ? "Hoy: ninguna sesión" : "Hoy: " + n + (n === 1 ? " sesión" : " sesiones");
     var week = renderWeek();
+    renderTodayLog(); renderFocusToday(); renderGarden();
     $("stSessN").textContent = n;
     $("stSessS").textContent = week + (week === 1 ? " sesión" : " sesiones") + " en los últimos 7 días";
   }
@@ -1263,6 +1435,7 @@
     $("clock").textContent = clock;
     var total = durMs(mode);
     $("pfill").style.width = Math.max(0, Math.min(100, (1 - remMs / total) * 100)) + "%";
+    renderFocusToday(); renderGarden();
     document.title = running ? clock + " · " + (mode === "focus" ? "Focus" : "Descanso") : "Milspanel";
   }
   function renderPomo() {
@@ -1306,11 +1479,11 @@
     } catch (e) {}
     try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch (e) {}
   }
-  function doneToast(kind) {
+  function doneToast(kind, extra) {
     var box = $("toasts"); if (!box) return;
     var el = document.createElement("div"); el.className = "toast";
     var tx = document.createElement("span"); tx.className = "tx";
-    tx.textContent = kind === "focus" ? "¡Listo el focus! Tomate un descanso." : "Terminó el descanso. ¿Volvemos al focus?";
+    tx.textContent = extra ? extra : kind === "focus" ? "¡Listo el focus! Tomate un descanso." : "Terminó el descanso. ¿Volvemos al focus?";
     var ok = document.createElement("button"); ok.type = "button"; ok.textContent = "Ok";
     ok.addEventListener("click", function () { el.remove(); });
     el.appendChild(tx); el.appendChild(ok); box.appendChild(el);
@@ -1320,6 +1493,7 @@
     var left = endAt - Date.now();
     if (left <= 0) { complete(); return; }
     remMs = left;
+    if (Date.now() - focusMark >= 60000) bankFocus();
     renderTimer();
   }
   function startTimer() {
@@ -1327,23 +1501,36 @@
     ensureAudio();
     if (remMs <= 0) remMs = durMs(mode);
     endAt = Date.now() + remMs;
-    running = true;
+    running = true; focusMark = Date.now();
     stopTick(); timerId = setInterval(tick, 250);
     renderPomo();
   }
   function pauseTimer() {
     if (!running) return;
     remMs = Math.max(0, endAt - Date.now());
+    bankFocus();
     running = false; stopTick(); renderPomo();
   }
   function setMode(m) {
+    bankFocus();
     mode = m; running = false; stopTick(); remMs = durMs(m); renderPomo();
   }
   function complete() {
+    var toastMsg = "";
+    if (mode === "focus") { bankFocus(); } // cierra el tramo con el tiempo exacto
     stopTick(); running = false;
-    chime(mode); doneToast(mode);
     if (mode === "focus") {
       var h = state.pomo.history, key = ymd(new Date());
+      var before = unlockedCount();
+      var title = (state.pomo.title || "").trim() || state.pomo.subject || "Sin título";
+      if (!state.pomo.log[key]) state.pomo.log[key] = [];
+      state.pomo.log[key].push({ t: title, m: state.pomo.focus, s: state.pomo.subject || "", tr: todayTree() });
+      state.pomo.total += 1;
+      var lim = ymd(addDays(startOfToday(), -60));
+      Object.keys(state.pomo.log).forEach(function (k) { if (k < lim) delete state.pomo.log[k]; });
+      toastMsg = unlockedCount() > before
+        ? "¡Desbloqueaste un árbol nuevo: " + TREES[before].name + "!"
+        : "¡Tu " + TREES[todayTree()].name + " ya creció! Tomate un descanso.";
       h[key] = (h[key] || 0) + 1;
       var bs = state.pomo.bySubject, sj = state.pomo.subject || "Sin materia";
       if (!bs[key]) bs[key] = {};
@@ -1354,6 +1541,7 @@
       save();
       renderSubjStats();
     }
+    chime(mode); doneToast(mode, toastMsg);
     mode = mode === "focus" ? "rest" : "focus";
     remMs = durMs(mode);
     renderPomo();
@@ -1361,7 +1549,7 @@
   }
 
   $("pStart").addEventListener("click", function () { running ? pauseTimer() : startTimer(); });
-  $("pReset").addEventListener("click", function () { running = false; stopTick(); remMs = durMs(mode); renderPomo(); });
+  $("pReset").addEventListener("click", function () { bankFocus(); running = false; stopTick(); remMs = durMs(mode); renderPomo(); });
   $("pSkip").addEventListener("click", function () { setMode(mode === "focus" ? "rest" : "focus"); });
   $("mFocus").addEventListener("click", function () { if (mode !== "focus") setMode("focus"); });
   $("mRest").addEventListener("click", function () { if (mode !== "rest") setMode("rest"); });
@@ -1379,6 +1567,8 @@
       applySetting(key, state.pomo[key] + d);
     });
   });
+  $("pTitle").value = state.pomo.title;
+  $("pTitle").addEventListener("input", function () { state.pomo.title = this.value.slice(0, 60); save(); });
   $("inFocus").addEventListener("change", function () { applySetting("focus", this.value); });
   $("inRest").addEventListener("change", function () { applySetting("rest", this.value); });
 
@@ -2638,6 +2828,7 @@
     renderToday(); renderPas(); renderTodos(); renderExams(); renderAgenda();
     renderSubjects(); renderPrep(); renderLog(); renderRec(); checkDue(); renderCM(); renderNext();
     if (!running) remMs = durMs(mode);
+    if (document.activeElement !== $("pTitle")) $("pTitle").value = state.pomo.title;
     renderPomo();
   }
   renderAll();
